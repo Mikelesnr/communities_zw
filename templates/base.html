@@ -1,0 +1,16 @@
+{% load django_vite %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="csrf-token" content="{{ csrf_token }}" />
+  <title>communities_zw</title>
+  {% vite_hmr_client %}
+  {% vite_react_refresh %}
+  {% vite_asset 'main.tsx' %}
+</head>
+<body class="bg-slate-950 text-slate-100 antialiased">
+  {% block inertia %}{% endblock %}
+</body>
+</html>
