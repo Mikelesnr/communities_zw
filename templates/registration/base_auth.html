@@ -3,9 +3,16 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
+  <script>
+    let theme = null;
+    try { theme = localStorage.getItem('theme'); } catch (e) {}
+    document.documentElement.dataset.theme =
+      theme || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+  </script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{% block title %}communities_zw{% endblock %}</title>
   {% vite_hmr_client %}
+  {% vite_react_refresh %}
   {% vite_asset 'main.tsx' %}
 </head>
 <body class="min-h-screen bg-slate-950 text-slate-100 antialiased flex items-center justify-center px-4">

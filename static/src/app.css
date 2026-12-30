@@ -1,1 +1,59 @@
 @import "tailwindcss";
+
+/* The Vite root is static/src, so tell Tailwind to scan the Django templates too. */
+@source "../../templates";
+
+:root {
+  color-scheme: dark;
+}
+
+/* The light theme flips the palette, so components need no second set of classes. */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --color-slate-950: #ffffff;
+  --color-slate-900: #f4f5f7;
+  --color-slate-800: #e6e8ec;
+  --color-slate-700: #cfd3da;
+  --color-slate-500: #6b7280;
+  --color-slate-400: #4b5563;
+  --color-slate-300: #374151;
+  --color-slate-200: #1f2937;
+  --color-slate-100: #111827;
+  --color-emerald-950: #d1fae5;
+  --color-emerald-300: #047857;
+  --color-rose-950: #ffe4e6;
+  --color-rose-300: #be123c;
+  --color-rose-200: #9f1239;
+  --color-amber-300: #b45309;
+}
+
+@layer components {
+  .card {
+    @apply rounded-xl border border-slate-800 bg-slate-900/60 p-5;
+  }
+  .field,
+  .auth-form input:not([type="hidden"]) {
+    @apply w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 focus:border-emerald-500 focus:outline-none;
+  }
+  .btn-primary {
+    @apply cursor-pointer rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-500 disabled:cursor-default disabled:opacity-50;
+  }
+  .nav-link {
+    @apply cursor-pointer rounded-lg px-3 py-1.5 text-sm text-slate-300 hover:bg-slate-800;
+  }
+  .auth-form p {
+    @apply space-y-1;
+  }
+  .auth-form label {
+    @apply block text-sm font-medium text-slate-300;
+  }
+  .auth-form .helptext {
+    @apply block text-xs text-slate-500;
+  }
+  .auth-form ul {
+    @apply list-disc pl-4 text-xs text-slate-500;
+  }
+  .auth-form ul.errorlist {
+    @apply text-rose-300;
+  }
+}

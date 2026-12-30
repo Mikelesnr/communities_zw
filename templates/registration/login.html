@@ -3,23 +3,24 @@
 {% block title %}Sign in · communities_zw{% endblock %}
 
 {% block content %}
-  <h1 class="text-xl font-semibold text-white mb-4">Sign in</h1>
+  <h1 class="text-xl font-semibold text-slate-100 mb-4">Sign in</h1>
 
   {% if form.errors %}
     <div class="mb-4 rounded-lg border border-rose-800 bg-rose-950/60 px-3 py-2 text-sm text-rose-200">
-      Invalid username or password.
+      Invalid email or password.
     </div>
   {% endif %}
 
-  <form method="post" action="{% url 'login' %}" class="space-y-4 [&_p]:space-y-1 [&_label]:block [&_label]:text-sm [&_label]:text-slate-300 [&_input]:w-full [&_input]:rounded-lg [&_input]:border [&_input]:border-slate-700 [&_input]:bg-slate-950 [&_input]:px-3 [&_input]:py-2 [&_input]:text-sm [&_input]:text-white [&_ul]:text-xs [&_ul]:text-rose-300">
+  <form method="post" action="{% url 'login' %}" class="auth-form space-y-4">
     {% csrf_token %}
+    <input type="hidden" name="next" value="{{ next }}">
     {{ form.as_p }}
-    <button type="submit" class="w-full rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500">
+    <button type="submit" class="btn-primary w-full">
       Log in
     </button>
   </form>
 
   <p class="mt-4 text-sm text-slate-400">
-    Need an account? <a href="{% url 'register' %}" class="text-emerald-400 hover:underline">Register</a>
+    Need an account? <a href="{% url 'register' %}{% if next %}?next={{ next|urlencode }}{% endif %}" class="text-emerald-400 hover:underline">Register</a>
   </p>
 {% endblock %}

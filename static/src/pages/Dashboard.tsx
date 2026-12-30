@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import Layout from '../components/Layout';
 import { api, createIdempotencyKey } from '../lib/api';
 
 interface ZoneOption {
@@ -20,13 +21,11 @@ interface IncidentSummary {
 interface DashboardProps {
   user?: { username?: string; has_oversight?: boolean };
   zones?: ZoneOption[];
-  matrix_configured?: boolean;
 }
 
 export default function Dashboard({
   user,
   zones,
-  matrix_configured = false,
 }: DashboardProps) {
   const safeUser = {
     username: user?.username ?? 'unknown',
@@ -110,29 +109,21 @@ export default function Dashboard({
   }
 
   return (
-    <main className="mx-auto max-w-2xl px-4 py-8 space-y-6">
-      <header className="flex items-center justify-between border-b border-slate-800 pb-4">
+    <Layout>
+      <div className="mx-auto max-w-2xl space-y-6">
+      <header className="flex items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold">communities_zw</h1>
+          <h1 className="text-xl font-semibold">Dashboard</h1>
           <p className="text-sm text-slate-400">
             Signed in as <span className="text-slate-200">{safeUser.username}</span>
           </p>
         </div>
-        <span
-          className={`rounded-full px-3 py-1 text-xs font-medium ${
-            matrix_configured
-              ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
-              : 'bg-amber-950 text-amber-300 border border-amber-800'
-          }`}
-        >
-          {matrix_configured ? 'Matrix Live' : 'Matrix Stubbed'}
-        </span>
       </header>
 
-      <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 space-y-4">
+      <section className="card space-y-4">
         <div>
           <label className="block text-sm font-medium text-slate-300 mb-1" htmlFor="zone-select">
-            Active Zone
+            Active Community
           </label>
           <select
             id="zone-select"
@@ -180,7 +171,7 @@ export default function Dashboard({
           type="button"
           disabled={submitting || !selectedSlug}
           onClick={triggerPanic}
-          className="w-full rounded-lg bg-rose-600 px-4 py-3 text-sm font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
+          className="w-full rounded-lg bg-rose-600 px-4 py-5 text-lg font-semibold text-white cursor-pointer hover:bg-rose-500 disabled:opacity-50"
         >
           {submitting
             ? 'Dispatching Panic Case...'
@@ -206,6 +197,7 @@ export default function Dashboard({
           </div>
         )}
       </section>
-    </main>
+      </div>
+    </Layout>
   );
 }

@@ -4,7 +4,7 @@ from decimal import Decimal
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from core.models import Channel, IncidentEvent, PanicIncident, Profile, Zone, ZoneMembership
-from core.services.matrix import MatrixClient
+from core.services.chat import post_message
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +43,6 @@ def create_or_get_panic_incident(
     accuracy_meters: float | None = None,
     is_silent: bool = False,
     note: str | None = None,
-    matrix_client: MatrixClient | None = None,
 ) -> tuple[PanicIncident, bool]:
     """
     Idempotently creates a PanicIncident and records an immutable IncidentEvent.
@@ -56,17 +55,18 @@ def create_or_get_panic_incident(
     get_approved_membership(profile, zone)
 
     try:
-        incident = PanicIncident.objects.create(
-            idempotency_key=idempotency_key,
-            profile=profile,
-            zone=zone,
-            status=PanicIncident.Status.TRIGGERED,
-            is_silent=is_silent,
-            latitude=latitude,
-            longitude=longitude,
-            accuracy_meters=accuracy_meters,
-            note=note,
-        )
+        with transaction.atomic():
+            incident = PanicIncident.objects.create(
+                idempotency_key=idempotency_key,
+                profile=profile,
+                zone=zone,
+                status=PanicIncident.Status.TRIGGERED,
+                is_silent=is_silent,
+                latitude=latitude,
+                longitude=longitude,
+                accuracy_meters=accuracy_meters,
+                note=note,
+            )
     except IntegrityError as exc:
         # Either a concurrent retry hit idempotency_key, or the partial unique index
         # one_active_panic_per_profile blocked a second concurrent open panic.
@@ -89,15 +89,16 @@ def create_or_get_panic_incident(
         },
     )
 
-    client = matrix_client or MatrixClient()
-    emergency_channel = Channel.objects.filter(zone=zone, is_emergency=True).first()
-    room_id = emergency_channel.matrix_room_id if emergency_channel else None
-    summary = (
-        f"[PANIC {'SILENT' if is_silent else 'ACTIVE'}] Zone: {zone.name} | "
-        f"Incident: {incident.id} | User: {profile.user.get_username()}"
-    )
-    dispatched = client.send_panic_alert(room_id, summary)
-    if not dispatched:
-        logger.info("Incident %s persisted; Matrix dispatch queued/skipped.", incident.id)
+    # Posted to this neighbourhood's emergency channel only, so nobody outside it sees it.
+    channel = Channel.objects.filter(zone=zone, is_emergency=True).first()
+    if channel:
+        lines = [f"PANIC ALERT{' (silent)' if is_silent else ''} in {zone.name}"]
+        if note:
+            lines.append(note[:500])
+        if latitude is not None and longitude is not None:
+            lines.append(f"Location: {latitude}, {longitude}")
+        post_message(channel, profile, "\n".join(lines))
+    else:
+        logger.warning("Zone %s has no emergency channel for incident %s", zone.pk, incident.pk)
 
     return incident, True
