@@ -16,6 +16,8 @@ class Zone(models.Model):
 
     class Meta:
         ordering = ["name"]
+        verbose_name = "community"
+        verbose_name_plural = "communities"
 
     def __str__(self) -> str:
         return self.name
@@ -143,9 +145,16 @@ class Channel(models.Model):
         Zone,
         on_delete=models.CASCADE,
         related_name="channels",
+        blank=True,
+        null=True,  # no zone means a DM or group chat between `members`
+    )
+    members = models.ManyToManyField(Profile, blank=True, related_name="conversations")
+    # Set while a direct message is waiting to be accepted.
+    requested_by = models.ForeignKey(
+        Profile, on_delete=models.CASCADE, blank=True, null=True, related_name="+"
     )
     slug = models.SlugField(max_length=80)
-    name = models.CharField(max_length=100)
+    name = models.CharField(max_length=100, blank=True)
     matrix_room_id = models.CharField(max_length=255, blank=True, null=True)
     is_emergency = models.BooleanField(default=False)
 
@@ -159,7 +168,7 @@ class Channel(models.Model):
         ordering = ["-is_emergency", "slug"]
 
     def __str__(self) -> str:
-        return f"#{self.slug} ({self.zone.name})"
+        return f"#{self.slug} ({self.zone.name if self.zone else 'private'})"
 
 
 class PanicIncident(models.Model):
@@ -253,3 +262,50 @@ class IncidentEvent(models.Model):
 
     def __str__(self) -> str:
         return f"{self.event_type} on {self.incident_id}"
+
+
+class Message(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    channel = models.ForeignKey(Channel, on_delete=models.CASCADE, related_name="messages")
+    author = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="messages")
+    body = models.TextField(max_length=2000)
+    edited_at = models.DateTimeField(blank=True, null=True)
+    reactions = models.JSONField(default=dict, blank=True)  # {emoji: [usernames]}
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at"]
+        indexes = [models.Index(fields=["channel", "-created_at"])]
+
+
+class ReadState(models.Model):
+    """When a person last looked at a channel; newer messages are unread."""
+
+    profile = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="read_states")
+    channel = models.ForeignKey(Channel, on_delete=models.CASCADE, related_name="read_states")
+    last_read_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["profile", "channel"], name="unique_read_state")
+        ]
+
+
+class Block(models.Model):
+    blocker = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="blocks")
+    blocked = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="blocked_by")
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["blocker", "blocked"], name="unique_block")]
+
+
+class ContactShare(models.Model):
+    """What `owner` has chosen to reveal to `viewer`. No row means nothing."""
+
+    owner = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="shares")
+    viewer = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="shared_with_me")
+    email = models.BooleanField(default=False)
+    phone = models.BooleanField(default=False)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["owner", "viewer"], name="unique_share")]

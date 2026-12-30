@@ -1,0 +1,179 @@
+diff --git a/config/settings.py b/config/settings.py
+index 24e800a..5e46b5a 100644
+--- a/config/settings.py
++++ b/config/settings.py
+@@ -71,10 +71,12 @@ MIDDLEWARE = [
+     'django.middleware.csrf.CsrfViewMiddleware',
+     'django.contrib.auth.middleware.AuthenticationMiddleware',
+     'django.contrib.messages.middleware.MessageMiddleware',
++    'inertia.middleware.InertiaMiddleware',
+     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+ ]
+ 
+ LOGIN_REDIRECT_URL = "/dashboard/"
++INERTIA_LAYOUT = "base.html"
+ 
+ ROOT_URLCONF = 'config.urls'
+ 
+diff --git a/core/services/incidents.py b/core/services/incidents.py
+index 4d25ce0..03a3c4d 100644
+--- a/core/services/incidents.py
++++ b/core/services/incidents.py
+@@ -56,17 +56,18 @@ def create_or_get_panic_incident(
+     get_approved_membership(profile, zone)
+ 
+     try:
+-        incident = PanicIncident.objects.create(
+-            idempotency_key=idempotency_key,
+-            profile=profile,
+-            zone=zone,
+-            status=PanicIncident.Status.TRIGGERED,
+-            is_silent=is_silent,
+-            latitude=latitude,
+-            longitude=longitude,
+-            accuracy_meters=accuracy_meters,
+-            note=note,
+-        )
++        with transaction.atomic():
++            incident = PanicIncident.objects.create(
++                idempotency_key=idempotency_key,
++                profile=profile,
++                zone=zone,
++                status=PanicIncident.Status.TRIGGERED,
++                is_silent=is_silent,
++                latitude=latitude,
++                longitude=longitude,
++                accuracy_meters=accuracy_meters,
++                note=note,
++            )
+     except IntegrityError as exc:
+         # Either a concurrent retry hit idempotency_key, or the partial unique index
+         # one_active_panic_per_profile blocked a second concurrent open panic.
+diff --git a/core/tests.py b/core/tests.py
+index 7ce503c..b3c31d9 100644
+--- a/core/tests.py
++++ b/core/tests.py
+@@ -1,3 +1,46 @@
++import uuid
++
++from django.contrib.auth.models import User
+ from django.test import TestCase
+ 
+-# Create your tests here.
++from core.models import Profile, Zone, ZoneMembership
++from core.services.incidents import IncidentConflictError, create_or_get_panic_incident
++
++
++class DashboardTests(TestCase):
++    def test_superuser_without_profile_gets_inertia_page(self):
++        self.client.force_login(User.objects.create_superuser("root", password="x"))
++
++        response = self.client.get("/")
++
++        self.assertContains(response, 'id="app"')
++        self.assertContains(response, '"component": "Dashboard"')
++
++
++class PanicServiceTests(TestCase):
++    def setUp(self):
++        self.profile = Profile.objects.create(user=User.objects.create_user("tariro"))
++        self.zone = Zone.objects.create(name="Highlands", slug="highlands")
++        ZoneMembership.objects.create(
++            profile=self.profile, zone=self.zone, status="approved"
++        )
++
++    def trigger(self, key):
++        return create_or_get_panic_incident(
++            profile=self.profile, zone=self.zone, idempotency_key=key
++        )
++
++    def test_same_key_replays_the_incident(self):
++        key = uuid.uuid4()
++        first, _ = self.trigger(key)
++
++        again, created = self.trigger(key)
++
++        self.assertFalse(created)
++        self.assertEqual(first, again)
++
++    def test_second_active_panic_is_a_conflict(self):
++        self.trigger(uuid.uuid4())
++
++        with self.assertRaises(IncidentConflictError):
++            self.trigger(uuid.uuid4())
+diff --git a/core/views/dashboard.py b/core/views/dashboard.py
+index f1e7cf9..e063ea5 100644
+--- a/core/views/dashboard.py
++++ b/core/views/dashboard.py
+@@ -1,13 +1,12 @@
+-import json
+ from django.contrib.auth.decorators import login_required
+-from django.shortcuts import render
+-from core.models import Zone, ZoneMembership
++from inertia import render
++from core.models import Profile, Zone, ZoneMembership
+ from core.services.matrix import MatrixClient
+ 
+ 
+ @login_required
+ def dashboard_view(request):
+-    profile = request.user.profile
++    profile, _ = Profile.objects.get_or_create(user=request.user)
+     memberships = {
+         m.zone_id: m.status
+         for m in ZoneMembership.objects.filter(profile=profile)
+@@ -22,9 +21,10 @@ def dashboard_view(request):
+         for z in Zone.objects.filter(is_active=True).order_by("name")
+     ]
+ 
+-    page_payload = {
+-        "component": "Dashboard",
+-        "props": {
++    return render(
++        request,
++        "Dashboard",
++        props={
+             "user": {
+                 "username": request.user.get_username(),
+                 "has_oversight": profile.has_global_oversight,
+@@ -32,7 +32,4 @@ def dashboard_view(request):
+             "zones": zones,
+             "matrix_configured": MatrixClient().is_configured,
+         },
+-        "url": request.path,
+-        "version": "",
+-    }
+-    return render(request, "base.html", {"page_json": json.dumps(page_payload)})
++    )
+diff --git a/requirements.txt b/requirements.txt
+new file mode 100644
+index 0000000..1a6c820
+--- /dev/null
++++ b/requirements.txt
+@@ -0,0 +1,6 @@
++dj-database-url==3.2.0
++Django==6.1.4
++django-vite==3.2.0
++inertia-django==2.0.0
++psycopg[binary]==3.3.11
++python-dotenv==1.2.5
+diff --git a/static/src/pages/Dashboard.tsx b/static/src/Pages/Dashboard.tsx
+similarity index 100%
+rename from static/src/pages/Dashboard.tsx
+rename to static/src/Pages/Dashboard.tsx
+diff --git a/static/src/pages/Home.tsx b/static/src/Pages/Home.tsx
+similarity index 100%
+rename from static/src/pages/Home.tsx
+rename to static/src/Pages/Home.tsx
+diff --git a/templates/registration/base_auth.html b/templates/registration/base_auth.html
+index aef2d92..32be96f 100644
+--- a/templates/registration/base_auth.html
++++ b/templates/registration/base_auth.html
+@@ -6,6 +6,7 @@
+   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+   <title>{% block title %}communities_zw{% endblock %}</title>
+   {% vite_hmr_client %}
++  {% vite_react_refresh %}
+   {% vite_asset 'main.tsx' %}
+ </head>
+ <body class="min-h-screen bg-slate-950 text-slate-100 antialiased flex items-center justify-center px-4">

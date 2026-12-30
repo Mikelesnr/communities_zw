@@ -1,0 +1,12 @@
+{% extends "registration/base_auth.html" %}
+
+{% block title %}Join {{ zone.name }} · communities_zw{% endblock %}
+
+{% block content %}
+  <h1 class="text-xl font-semibold text-slate-100 mb-2">Join {{ zone.name }}</h1>
+  <p class="mb-4 text-sm text-slate-400">You have been invited to this neighbourhood.</p>
+  <form method="post">
+    {% csrf_token %}
+    <button type="submit" class="btn-primary w-full">Accept invite</button>
+  </form>
+{% endblock %}
