@@ -3,7 +3,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import Avatar from '../components/Avatar';
 import Layout from '../components/Layout';
 import { api } from '../lib/api';
-import { useUserSocket } from '../lib/useUserSocket';
+import { ACCEPT, useFileTransfer } from '../lib/useFileTransfer';
+import { Signal, useUserSocket } from '../lib/useUserSocket';
+import Transfers from '../components/Transfers';
+import { linkify } from '../lib/linkify';
 
 interface Community {
   id: string;
@@ -34,6 +37,7 @@ interface Message {
   id: string;
   sender: string;
   body: string;
+  file: { name: string; is_image: boolean } | null;
   sent_at: string;
   avatar: string | null;
   author_id: string;
@@ -61,11 +65,20 @@ export default function Chat({
   requests?: { id: string; name: string; peer_id: string; avatar: string | null }[];
 }) {
   // null means the direct messages "community", as in Discord.
-  const [communityId, setCommunityId] = useState<string | null>(communities[0]?.id ?? null);
-  const [chatId, setChatId] = useState<string | null>(null);
+  // Coming back from Google, the address says which chat to reopen.
+  const [query] = useState(() => new URLSearchParams(window.location.search));
+  const asked = query.get('chat');
+  const [communityId, setCommunityId] = useState<string | null>(() => {
+    if (!asked) return communities[0]?.id ?? null;
+    return communities.find((s) => s.channels.some((c) => c.id === asked))?.id ?? null;
+  });
+  const [chatId, setChatId] = useState<string | null>(asked);
   const [people, setPeople] = useState<Person[] | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState(() => {
+    if (query.get('call') === 'failed') return 'Could not create the call. Please try again.';
+    return query.get('call') === 'unavailable' ? 'Calls are not set up yet.' : '';
+  });
   const community = communities.find((s) => s.id === communityId);
   const title = (community?.channels ?? conversations).find((c) => c.id === chatId)?.name;
 
@@ -79,7 +92,14 @@ export default function Chat({
 
   const [alerts, setAlerts] = useState(() => 'Notification' in window && Notification.permission === 'default');
 
-  useUserSocket(({ chat_id, from }) => {
+  const signalRef = useRef<(chatId: string, signal: Signal) => void>(() => {});
+  const transfers = useFileTransfer((id, signal) => signalRef.current(id, signal));
+
+  signalRef.current = useUserSocket(({ chat_id, from, signal }) => {
+    if (signal && chat_id) {
+      transfers.receive(chat_id, signal, conversations.find((c) => c.id === chat_id)?.name ?? 'Someone');
+      return;
+    }
     router.reload({ only: ['communities', 'conversations', 'requests'] });
     const reading = chat_id === chatId && !document.hidden;
     if (from && !reading && 'Notification' in window && Notification.permission === 'granted') {
@@ -295,8 +315,37 @@ export default function Chat({
             <header className="flex items-center gap-2 border-b border-slate-800 px-3 py-2">
               <button className="nav-link md:hidden" onClick={() => setChatId(null)}>Back</button>
               <h1 className="truncate font-semibold">{title}</h1>
+              {chatId && !community?.channels.find((c) => c.id === chatId)?.is_emergency && (
+                <form
+                  method="post"
+                  action={`/meet/start/${chatId}/`}
+                  className={community ? 'ml-auto' : ''}
+                  onSubmit={(e) => {
+                    if (!window.confirm('Google Meet can show your Google name to others in the call. Continue?')) e.preventDefault();
+                  }}
+                >
+                  <input type="hidden" name="csrfmiddlewaretoken" value={document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content ?? ''} />
+                  <button className="nav-link" title="Start a Google Meet call">📞 Call</button>
+                </form>
+              )}
+              {!community && contact && (
+                <label className="nav-link ml-auto" title="Send a file directly">
+                  📎
+                  <input
+                    type="file"
+                    className="sr-only"
+                    aria-label="Send a file"
+                    accept={ACCEPT}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (file && chatId) transfers.offer(chatId, file, title ?? '');
+                    }}
+                  />
+                </label>
+              )}
               {!community && conversations.find((c) => c.id === chatId)?.peer_id && (
-                <button className="nav-link ml-auto" onClick={() => showProfile(conversations.find((c) => c.id === chatId)!.peer_id!)}>
+                <button className="nav-link" onClick={() => showProfile(conversations.find((c) => c.id === chatId)!.peer_id!)}>
                   View profile
                 </button>
               )}
@@ -329,6 +378,7 @@ export default function Chat({
           <p className="m-auto text-slate-500">Pick a conversation.</p>
         )}
       </div>
+      <Transfers transfers={transfers} />
       {card && (
         <div className="fixed inset-0 z-20 grid place-items-center bg-black/60 p-4" onClick={() => setCard(null)}>
           <div role="dialog" aria-label="Profile" className="card flex w-full max-w-xs flex-col items-center gap-2 !bg-slate-900 text-center" onClick={(e) => e.stopPropagation()}>
@@ -496,19 +546,33 @@ function Room({
                     <Avatar name={m.sender} src={m.avatar} />
                   </button>
                 )}
-              <button
+              <div
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => e.key === 'Enter' && setOpen(open === m.id ? '' : m.id)}
                 onClick={() => setOpen(open === m.id ? '' : m.id)}
-                className={`min-w-0 rounded-2xl px-3 py-2 text-left ${
+                className={`cursor-pointer min-w-0 rounded-2xl px-3 py-2 text-left ${
                   mine ? 'rounded-br-sm bg-emerald-700 text-white' : `rounded-bl-sm text-white ${bubbleColor(m.author_id)}`
                 }`}
               >
                 {!mine && <span className="block text-xs font-semibold text-white/80">{m.sender}</span>}
-                <span className="whitespace-pre-wrap break-words">{m.body}</span>
+                {m.file ? (
+                  // Opening the file must not also open the message menu.
+                  <a href={`/api/messages/${m.id}/file/`} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} className="block break-all underline">
+                    {m.file.is_image ? (
+                      <img src={`/api/messages/${m.id}/file/`} alt={m.file.name} className="max-h-64 max-w-full rounded-lg" />
+                    ) : (
+                      `📄 ${m.file.name}`
+                    )}
+                  </a>
+                ) : (
+                  <span className="whitespace-pre-wrap break-words">{linkify(m.body)}</span>
+                )}
                 <span className="ml-2 whitespace-nowrap text-[0.65rem] opacity-70">
                   {m.edited && 'edited '}
                   {new Date(m.sent_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                 </span>
-              </button>
+              </div>
               </div>
               {used.length > 0 && (
                 <p className="text-xs">
@@ -526,7 +590,7 @@ function Room({
                       {emoji}
                     </button>
                   ))}
-                  {!locked && mine && (
+                  {!locked && mine && !m.file && (
                     <button className="nav-link" onClick={() => edit(m)}>Edit</button>
                   )}
                   {!locked && (mine || moderator) && (
@@ -544,7 +608,7 @@ function Room({
       {!online && <p className="text-sm text-amber-300">Connecting...</p>}
       <form onSubmit={send} className="flex gap-2">
         <input
-          className="field !rounded-full !px-4"
+          className="field min-w-0 !rounded-full !px-4"
           value={draft}
           maxLength={2000}
           onChange={(e) => type(e.target.value)}

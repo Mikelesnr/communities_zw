@@ -4,6 +4,7 @@ import re
 import uuid
 from datetime import timedelta
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlparse
 
 from channels.db import database_sync_to_async
 from channels.routing import URLRouter
@@ -351,3 +352,84 @@ class UserSocketTests(TransactionTestCase):
 
         self.assertEqual((await socket.receive_json_from())["from"], "sender")
         await socket.disconnect()
+
+
+@override_settings(B2_ENDPOINT="https://s3.us-west-004.backblazeb2.com", B2_BUCKET="b",
+                   B2_KEY_ID="k", B2_APPLICATION_KEY="s", STORED_ATTACHMENTS=True)
+class AttachmentTests(TestCase):
+    def setUp(self):
+        zone = Zone.objects.create(name="Highfield", slug="highfield")
+        self.me = Profile.objects.create(user=User.objects.create_user("filer"))
+        ZoneMembership.objects.create(profile=self.me, zone=zone, status="approved")
+        self.channel = Channel.objects.create(zone=zone, name="general", slug="general")
+        self.client.force_login(self.me.user)
+
+    def upload(self, name, data):
+        url = f"/api/channels/{self.channel.id}/files/"
+        return self.client.post(url, {"file": SimpleUploadedFile(name, data)})
+
+    @patch("core.services.attachments._client")
+    def test_members_can_share_but_outsiders_cannot_download(self, client):
+        client.return_value.generate_presigned_url.return_value = "https://signed.example/x"
+        self.assertEqual(self.upload("notes.pdf", b"%PDF-1.4").status_code, 201)
+        url = f"/api/messages/{Message.objects.get().id}/file/"
+
+        self.assertEqual(self.client.get(url).status_code, 302)
+        self.client.force_login(Profile.objects.create(
+            user=User.objects.create_user("outsider")).user)
+        self.assertEqual(self.client.get(url).status_code, 404)
+
+    def test_other_file_types_are_refused(self):
+        self.assertEqual(self.upload("run.exe", b"MZ").status_code, 400)
+
+
+class SignalTests(TransactionTestCase):
+    async def open(self, profile):
+        socket = WebsocketCommunicator(URLRouter(websocket_urlpatterns), "/ws/user/")
+        socket.scope["user"] = profile.user
+        await socket.connect()
+        return socket
+
+    async def test_file_signals_only_travel_within_an_accepted_dm(self):
+        a, b = [
+            await Profile.objects.acreate(user=await User.objects.acreate(username=n))
+            for n in ("one", "two")
+        ]
+        chat = await Channel.objects.acreate(slug="p2p")
+        await chat.members.aadd(a, b)
+        sender, receiver = await self.open(a), await self.open(b)
+        message = {"chat_id": str(chat.id), "signal": {"kind": "offer-file", "id": "1"}}
+
+        await sender.send_json_to(message)
+        self.assertEqual((await receiver.receive_json_from())["signal"]["id"], "1")
+
+        chat.requested_by = a
+        await chat.asave()
+        await sender.send_json_to(message)
+        self.assertTrue(await receiver.receive_nothing())
+        await sender.disconnect()
+        await receiver.disconnect()
+
+
+@override_settings(GOOGLE_CLIENT_ID="id", GOOGLE_CLIENT_SECRET="secret")
+class CallTests(TestCase):
+    def setUp(self):
+        zone = Zone.objects.create(name="Kuwadzana", slug="kuwadzana")
+        me = Profile.objects.create(user=User.objects.create_user("caller"))
+        ZoneMembership.objects.create(profile=me, zone=zone, status="approved")
+        self.channel = Channel.objects.create(zone=zone, name="general", slug="general")
+        self.client.force_login(me.user)
+
+    @patch("core.views.calls.create_meeting", return_value="https://meet.google.com/abc")
+    def test_link_is_posted_after_google_consent(self, create):
+        start = self.client.post(f"/meet/start/{self.channel.id}/")
+        state = parse_qs(urlparse(start["Location"]).query)["state"][0]
+
+        self.client.get("/meet/callback/", {"state": state, "code": "c"})
+
+        self.assertIn("meet.google.com/abc", Message.objects.get().body)
+
+    def test_a_forged_callback_is_refused(self):
+        response = self.client.get("/meet/callback/", {"state": "x", "code": "c"})
+
+        self.assertEqual(response.status_code, 404)

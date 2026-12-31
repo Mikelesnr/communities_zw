@@ -244,3 +244,22 @@ if os.environ.get("REDIS_URL"):
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").rstrip("/")
 SUPABASE_SERVICE_ROLE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
 SUPABASE_STORAGE_BUCKET = os.environ.get("SUPABASE_STORAGE_BUCKET", "avatars")
+
+# Backblaze B2 (chat attachments), kept apart from Supabase so it cannot use up avatar space.
+B2_ENDPOINT = os.environ.get("B2_ENDPOINT", "").strip().rstrip("/")
+B2_BUCKET = os.environ.get("B2_BUCKET", "").strip()
+B2_KEY_ID = os.environ.get("B2_KEY_ID", "").strip()
+B2_APPLICATION_KEY = os.environ.get("B2_APPLICATION_KEY", "").strip()
+
+# Direct file transfer in DMs (Cloudflare TURN). Without these, STUN only.
+TURN_KEY_ID = os.environ.get("TURN_KEY_ID", "").strip()
+TURN_KEY_API_TOKEN = os.environ.get("TURN_KEY_API_TOKEN", "").strip()
+
+# Uploading files to storage is switched off for now.
+STORED_ATTACHMENTS = os.environ.get("STORED_ATTACHMENTS") == "true"
+
+# Google Meet links. Falls back to the Gmail client if no separate one is given.
+GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "").strip() or GMAIL_CLIENT_ID
+GOOGLE_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "").strip() or GMAIL_CLIENT_SECRET
+# Set this if the address Django builds does not match the one registered with Google.
+GOOGLE_REDIRECT_URI = os.environ.get("GOOGLE_REDIRECT_URI", "").strip()
