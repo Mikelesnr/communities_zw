@@ -254,7 +254,7 @@ export default function Chat({
               </div>
             ))}
           {(community?.channels ?? conversations).map((c) => (
-            <button key={c.id} onClick={() => setChatId(c.id)} className={`nav-link flex items-center gap-2 !py-2 text-left ${c.id === chatId ? 'bg-slate-800' : ''}`}>
+            <button key={c.id} onClick={() => setChatId(c.id)} className={`nav-link !justify-start gap-2 !py-2 text-left ${c.id === chatId ? 'bg-slate-800' : ''}`}>
               <Avatar name={c.name} src={'avatar' in c ? (c.avatar as string | null) : null} />
               {'online' in c && c.online === true && <span title="Online" className="-ml-4 mt-5 size-2.5 rounded-full bg-green-500" />}
               <span className="truncate">{c.name}</span>
@@ -292,7 +292,7 @@ export default function Chat({
                 <Avatar name={p.username} src={p.avatar} />
                 {p.online && <span title="Online" className="mx-auto block size-2 rounded-full bg-green-500" />}
               </button>
-              <button className="nav-link mr-auto" title="Send a message" onClick={() => startChat([p.id])}>
+              <button className="nav-link mr-auto !justify-start" title="Send a message" onClick={() => startChat([p.id])}>
                 {p.username}
                 {p.role === 'community_admin' && <span className="ml-1 text-xs text-emerald-400">admin</span>}
               </button>
@@ -313,8 +313,8 @@ export default function Chat({
         {chatId ? (
           <>
             <header className="flex items-center gap-2 border-b border-slate-800 px-3 py-2">
-              <button className="nav-link md:hidden" onClick={() => setChatId(null)}>Back</button>
-              <h1 className="truncate font-semibold">{title}</h1>
+              <button className="nav-link min-w-11 text-2xl md:!hidden" aria-label="Back" onClick={() => setChatId(null)}>‹</button>
+              <h1 className="min-w-0 flex-1 truncate font-semibold">{title}</h1>
               {chatId && !community?.channels.find((c) => c.id === chatId)?.is_emergency && (
                 <form
                   method="post"
@@ -325,7 +325,7 @@ export default function Chat({
                   }}
                 >
                   <input type="hidden" name="csrfmiddlewaretoken" value={document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content ?? ''} />
-                  <button className="nav-link" title="Start a Google Meet call">📞 Call</button>
+                  <button className="nav-link" title="Start a Google Meet call" aria-label="Call">📞<span className="ml-1 hidden md:inline">Call</span></button>
                 </form>
               )}
               {!community && contact && (
@@ -346,7 +346,8 @@ export default function Chat({
               )}
               {!community && conversations.find((c) => c.id === chatId)?.peer_id && (
                 <button className="nav-link" onClick={() => showProfile(conversations.find((c) => c.id === chatId)!.peer_id!)}>
-                  View profile
+                  <span aria-hidden className="md:hidden">👤</span>
+                  <span className="hidden md:inline">View profile</span>
                 </button>
               )}
             </header>
