@@ -4,6 +4,8 @@ from django.core.exceptions import ValidationError
 from django.db import models, transaction
 from django.utils import timezone
 
+from core.services.avatars import avatar_url
+from core.services.live import notify, recipients
 from core.models import Block, Channel, Message, Profile, ZoneMembership
 
 
@@ -40,6 +42,8 @@ def serialize(message: Message) -> dict:
         "id": str(message.id),
         "sender": message.author.user.get_username(),
         "body": message.body,
+        "avatar": avatar_url(message.author),
+        "author_id": str(message.author_id),
         "sent_at": message.created_at.isoformat(),
         "edited": message.edited_at is not None,
         "reactions": message.reactions,
@@ -50,6 +54,10 @@ def post_message(channel: Channel, author: Profile, body: str) -> Message:
     """Save a message, then broadcast it (like a Laravel event with ShouldBroadcast)."""
     message = Message.objects.create(channel=channel, author=author, body=body)
     broadcast(channel.id, serialize(message))
+    notify(
+        [i for i in recipients(channel) if i != author.id and i not in blocked_ids(author)],
+        {"chat_id": str(channel.id), "from": author.user.get_username()},
+    )
     return message
 
 

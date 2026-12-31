@@ -1,6 +1,7 @@
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 
+from core.services.live import mark_online, user_group
 from core.services.chat import (
     broadcast,
     change_message,
@@ -65,3 +66,34 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
         else:
             change_message(channel, profile, action, message_id, body)
         return True
+
+
+class UserConsumer(AsyncJsonWebsocketConsumer):
+    """Like a private user channel in Reverb: only ever joins its owner's group."""
+
+    async def connect(self):
+        self.profile_id = await self.load_profile_id()
+        if not self.profile_id:
+            await self.close()
+            return
+        await self.channel_layer.group_add(user_group(self.profile_id), self.channel_name)
+        await self.accept()
+        await database_sync_to_async(mark_online)(self.profile_id)
+
+    async def disconnect(self, code):
+        # Online status simply expires, so a second open tab is not marked offline.
+        if getattr(self, "profile_id", None):
+            await self.channel_layer.group_discard(user_group(self.profile_id), self.channel_name)
+
+    async def receive_json(self, content, **kwargs):
+        await database_sync_to_async(mark_online)(self.profile_id)
+
+    async def user_notify(self, event):
+        await self.send_json(event["payload"])
+
+    @database_sync_to_async
+    def load_profile_id(self):
+        user = self.scope["user"]
+        if not user.is_authenticated or not hasattr(user, "profile"):
+            return None
+        return user.profile.id

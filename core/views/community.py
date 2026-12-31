@@ -10,7 +10,10 @@ from django.shortcuts import get_object_or_404
 from django.utils.text import slugify
 from django.views.decorators.http import require_GET, require_POST
 
+from core.services.avatars import avatar_url
 from core.services.chat import blocked_ids
+from core.services.live import is_online, notify
+from core.services.verification import is_verified
 from core.models import Channel, Profile, Zone, ZoneMembership
 
 Role = ZoneMembership.ZoneRole
@@ -55,7 +58,13 @@ def _error(message):
 def people(request):
     found = _neighbours(request.user).order_by("user__username")
     return JsonResponse(
-        {"people": [{"id": str(p.id), "username": p.user.get_username()} for p in found]}
+        {
+            "people": [
+                {"id": str(p.id), "username": p.user.get_username(), "avatar": avatar_url(p),
+                 "online": is_online(p.id)}
+                for p in found
+            ]
+        }
     )
 
 
@@ -63,6 +72,8 @@ def people(request):
 @require_POST
 def create_conversation(request):
     profile = get_object_or_404(Profile, user=request.user)
+    if not is_verified(profile):
+        return JsonResponse({"error": "Verify your email first, under Account."}, status=403)
     data = _body(request)
     try:
         ids = {uuid.UUID(str(i)) for i in data.get("member_ids", [])}
@@ -98,6 +109,7 @@ def create_conversation(request):
             zone=None, name=name, slug=uuid.uuid4().hex, requested_by=profile if pending else None
         )
         chat.members.add(profile, *others)
+        notify([p.id for p in others], {})
     return JsonResponse({"id": str(chat.id), "pending": pending}, status=201)
 
 
@@ -122,7 +134,8 @@ def members(request, zone_id):
     return JsonResponse(
         {
             "people": [
-                {"id": str(m.profile_id), "username": m.profile.user.get_username(), "role": m.zone_role}
+                {"id": str(m.profile_id), "username": m.profile.user.get_username(), "role": m.zone_role,
+                 "avatar": avatar_url(m.profile), "online": is_online(m.profile_id)}
                 for m in found.select_related("profile__user").order_by("profile__user__username")
             ]
         }
@@ -153,6 +166,8 @@ def manage_member(request, zone_id, profile_id):
 @require_POST
 def create_community(request):
     profile = get_object_or_404(Profile, user=request.user)
+    if not is_verified(profile):
+        return JsonResponse({"error": "Verify your email first, under Account."}, status=403)
     name = str(_body(request).get("name", "")).strip()[:100]
     if not slugify(name):
         return _error("Enter a community name.")

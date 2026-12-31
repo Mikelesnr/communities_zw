@@ -24,6 +24,9 @@ class Zone(models.Model):
 
 
 class Profile(models.Model):
+    # The address that was confirmed. Changing the account email unverifies it.
+    verified_email = models.EmailField(blank=True)
+    avatar_path = models.CharField(max_length=80, blank=True)
     class Role(models.TextChoices):
         USER = "user", "User"
         GENERAL_STAFF = "general_staff", "General Staff"

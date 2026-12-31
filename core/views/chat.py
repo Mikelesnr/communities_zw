@@ -6,7 +6,10 @@ from django.views.decorators.http import require_GET, require_POST
 from inertia import render
 
 from core.models import ContactShare, Profile, ReadState, ZoneMembership
+from core.services.avatars import avatar_url
+from core.services.live import is_online
 from core.services.chat import blocked_ids, channels_for, serialize
+from core.services.verification import is_verified
 
 
 def _contact(me, other):
@@ -14,7 +17,7 @@ def _contact(me, other):
     theirs = ContactShare.objects.filter(owner=other, viewer=me).first()
     mine = ContactShare.objects.filter(owner=me, viewer=other).first()
     return {
-        "email": other.user.email if theirs and theirs.email else None,
+        "email": other.user.email if theirs and theirs.email and is_verified(other) else None,
         "phone": other.phone_number if theirs and theirs.phone else None,
         "share_email": bool(mine and mine.email),
         "share_phone": bool(mine and mine.phone),
@@ -68,6 +71,9 @@ def chat_view(request):
         }
         if not chat.name and len(others) == 1:
             item["contact"] = _contact(profile, others[0])
+            item["peer_id"] = str(others[0].id)
+            item["avatar"] = avatar_url(others[0])
+            item["online"] = is_online(others[0].id)
         conversations.append(item)
 
     incoming = (
@@ -76,7 +82,15 @@ def chat_view(request):
         .exclude(requested_by__in=blocked_ids(profile))
         .select_related("requested_by__user")
     )
-    requests = [{"id": str(c.id), "name": c.requested_by.user.get_username()} for c in incoming]
+    requests = [
+        {
+            "id": str(c.id),
+            "name": c.requested_by.user.get_username(),
+            "peer_id": str(c.requested_by_id),
+            "avatar": avatar_url(c.requested_by),
+        }
+        for c in incoming
+    ]
     return render(
         request,
         "Chat",
