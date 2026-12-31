@@ -1,0 +1,15 @@
+{% extends "registration/base_auth.html" %}
+
+{% block title %}Confirm your email · communities_zw{% endblock %}
+
+{% block content %}
+  {% if valid %}
+    <h1 class="text-xl font-semibold text-slate-100 mb-4">Confirm your email</h1>
+    <form method="post">
+      {% csrf_token %}
+      <button type="submit" class="btn-primary w-full">Confirm</button>
+    </form>
+  {% else %}
+    <p class="text-sm text-rose-300">This link is invalid or has expired. Ask for a new one under Account.</p>
+  {% endif %}
+{% endblock %}

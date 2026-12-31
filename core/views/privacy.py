@@ -7,6 +7,7 @@ from django.views.decorators.http import require_POST
 
 from core.models import Block, Channel, ContactShare, Profile
 from core.services.chat import channels_for
+from core.services.live import notify
 from core.views.community import _body, _error
 
 
@@ -25,6 +26,7 @@ def answer_request(request, channel_id):
     if action == "accept" and chat.requested_by_id == other.id:
         chat.requested_by = None
         chat.save(update_fields=["requested_by"])
+        notify([other.id], {})
     elif action == "block":
         Block.objects.get_or_create(blocker=profile, blocked=other)
         ContactShare.objects.filter(owner=profile, viewer=other).delete()

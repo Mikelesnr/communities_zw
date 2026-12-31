@@ -4,6 +4,8 @@ from django.core.exceptions import ValidationError
 from django.db import models, transaction
 from django.utils import timezone
 
+from core.services.avatars import avatar_url
+from core.services.live import notify, recipients
 from core.models import Block, Channel, Message, Profile, ZoneMembership
 
 
@@ -40,16 +42,27 @@ def serialize(message: Message) -> dict:
         "id": str(message.id),
         "sender": message.author.user.get_username(),
         "body": message.body,
+        "file": (
+            {"name": message.file_name, "is_image": message.file_key.endswith(".webp")}
+            if message.file_key
+            else None
+        ),
+        "avatar": avatar_url(message.author),
+        "author_id": str(message.author_id),
         "sent_at": message.created_at.isoformat(),
         "edited": message.edited_at is not None,
         "reactions": message.reactions,
     }
 
 
-def post_message(channel: Channel, author: Profile, body: str) -> Message:
+def post_message(channel: Channel, author: Profile, body: str, **file_fields) -> Message:
     """Save a message, then broadcast it (like a Laravel event with ShouldBroadcast)."""
-    message = Message.objects.create(channel=channel, author=author, body=body)
+    message = Message.objects.create(channel=channel, author=author, body=body, **file_fields)
     broadcast(channel.id, serialize(message))
+    notify(
+        [i for i in recipients(channel) if i != author.id and i not in blocked_ids(author)],
+        {"chat_id": str(channel.id), "from": author.user.get_username()},
+    )
     return message
 
 
@@ -80,7 +93,7 @@ def change_message(channel: Channel, profile: Profile, action: str, message_id, 
     if action != "react" and channel.is_emergency:
         return
 
-    if action == "edit" and own and value:
+    if action == "edit" and own and value and not message.file_key:
         message.body, message.edited_at = value, timezone.now()
         message.save(update_fields=["body", "edited_at"])
     elif action == "delete" and (own or moderator):

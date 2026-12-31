@@ -3,8 +3,11 @@ Django==6.1.4
 django-vite==3.2.0
 inertia-django==2.0.0
 psycopg[binary]==3.3.11
+pillow>=11
+boto3>=1.36
 python-dotenv==1.2.5
 channels[daphne]==4.3.2
 channels-redis==4.3.0
 daphne==4.2.3
+whitenoise>=6.9
 gunicorn>=27.0.1

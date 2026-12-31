@@ -24,6 +24,9 @@ class Zone(models.Model):
 
 
 class Profile(models.Model):
+    # The address that was confirmed. Changing the account email unverifies it.
+    verified_email = models.EmailField(blank=True)
+    avatar_path = models.CharField(max_length=80, blank=True)
     class Role(models.TextChoices):
         USER = "user", "User"
         GENERAL_STAFF = "general_staff", "General Staff"
@@ -270,6 +273,9 @@ class Message(models.Model):
     author = models.ForeignKey(Profile, on_delete=models.CASCADE, related_name="messages")
     body = models.TextField(max_length=2000)
     edited_at = models.DateTimeField(blank=True, null=True)
+    file_key = models.CharField(max_length=80, blank=True)
+    file_name = models.CharField(max_length=110, blank=True)
+    file_size = models.PositiveIntegerField(default=0)
     reactions = models.JSONField(default=dict, blank=True)  # {emoji: [usernames]}
     created_at = models.DateTimeField(auto_now_add=True)
 

@@ -7,7 +7,7 @@
 
   {% if form.errors %}
     <div class="mb-4 rounded-lg border border-rose-800 bg-rose-950/60 px-3 py-2 text-sm text-rose-200">
-      Invalid email or password.
+      {{ form.non_field_errors|join:" " }}
     </div>
   {% endif %}
 

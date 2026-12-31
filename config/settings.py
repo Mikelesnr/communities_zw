@@ -222,3 +222,44 @@ MAILERS = {
         "BACKEND": "django.core.mail.backends.console.EmailBackend",
     },
 }
+
+# Send through the Gmail API when it is configured, otherwise print to the console.
+GMAIL_CLIENT_ID = os.environ.get("GMAIL_CLIENT_ID", "").strip()
+GMAIL_CLIENT_SECRET = os.environ.get("GMAIL_CLIENT_SECRET", "").strip()
+GMAIL_REFRESH_TOKEN = os.environ.get("GMAIL_REFRESH_TOKEN", "").strip()
+DEFAULT_FROM_EMAIL = os.environ.get("GMAIL_SENDER", "no-reply@localhost")
+if GMAIL_CLIENT_ID and GMAIL_CLIENT_SECRET and GMAIL_REFRESH_TOKEN:
+    MAILERS["default"]["BACKEND"] = "core.services.gmail.GmailBackend"
+
+# Login attempt counts. Shared between processes when Redis is available.
+if os.environ.get("REDIS_URL"):
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.redis.RedisCache",
+            "LOCATION": os.environ["REDIS_URL"],
+        }
+    }
+
+# Supabase Storage (profile pictures). The secret key must stay on the server.
+SUPABASE_URL = os.environ.get("SUPABASE_URL", "").rstrip("/")
+SUPABASE_SERVICE_ROLE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
+SUPABASE_STORAGE_BUCKET = os.environ.get("SUPABASE_STORAGE_BUCKET", "avatars")
+
+# Backblaze B2 (chat attachments), kept apart from Supabase so it cannot use up avatar space.
+B2_ENDPOINT = os.environ.get("B2_ENDPOINT", "").strip().rstrip("/")
+B2_BUCKET = os.environ.get("B2_BUCKET", "").strip()
+B2_KEY_ID = os.environ.get("B2_KEY_ID", "").strip()
+B2_APPLICATION_KEY = os.environ.get("B2_APPLICATION_KEY", "").strip()
+
+# Direct file transfer in DMs (Cloudflare TURN). Without these, STUN only.
+TURN_KEY_ID = os.environ.get("TURN_KEY_ID", "").strip()
+TURN_KEY_API_TOKEN = os.environ.get("TURN_KEY_API_TOKEN", "").strip()
+
+# Uploading files to storage is switched off for now.
+STORED_ATTACHMENTS = os.environ.get("STORED_ATTACHMENTS") == "true"
+
+# Google Meet links. Falls back to the Gmail client if no separate one is given.
+GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "").strip() or GMAIL_CLIENT_ID
+GOOGLE_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "").strip() or GMAIL_CLIENT_SECRET
+# Set this if the address Django builds does not match the one registered with Google.
+GOOGLE_REDIRECT_URI = os.environ.get("GOOGLE_REDIRECT_URI", "").strip()

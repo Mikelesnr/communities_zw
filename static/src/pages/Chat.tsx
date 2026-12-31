@@ -1,7 +1,12 @@
 import { router } from '@inertiajs/react';
 import React, { useEffect, useRef, useState } from 'react';
+import Avatar from '../components/Avatar';
 import Layout from '../components/Layout';
 import { api } from '../lib/api';
+import { ACCEPT, useFileTransfer } from '../lib/useFileTransfer';
+import { Signal, useUserSocket } from '../lib/useUserSocket';
+import Transfers from '../components/Transfers';
+import { linkify } from '../lib/linkify';
 
 interface Community {
   id: string;
@@ -14,13 +19,28 @@ interface Person {
   id: string;
   username: string;
   role?: string;
+  avatar?: string | null;
+  online?: boolean;
+}
+
+interface ProfileCard {
+  id: string;
+  username: string;
+  avatar: string | null;
+  communities: string[];
+  email: string | null;
+  phone: string | null;
+  is_me: boolean;
 }
 
 interface Message {
   id: string;
   sender: string;
   body: string;
+  file: { name: string; is_image: boolean } | null;
   sent_at: string;
+  avatar: string | null;
+  author_id: string;
   edited: boolean;
   reactions: Record<string, string[]>;
 }
@@ -36,17 +56,29 @@ export default function Chat({
     id: string;
     name: string;
     unread: number;
+    peer_id?: string;
+    avatar?: string | null;
+    online?: boolean;
     contact?: { email: string | null; phone: string | null; share_email: boolean; share_phone: boolean };
   }[];
   me?: string;
-  requests?: { id: string; name: string }[];
+  requests?: { id: string; name: string; peer_id: string; avatar: string | null }[];
 }) {
   // null means the direct messages "community", as in Discord.
-  const [communityId, setCommunityId] = useState<string | null>(communities[0]?.id ?? null);
-  const [chatId, setChatId] = useState<string | null>(null);
+  // Coming back from Google, the address says which chat to reopen.
+  const [query] = useState(() => new URLSearchParams(window.location.search));
+  const asked = query.get('chat');
+  const [communityId, setCommunityId] = useState<string | null>(() => {
+    if (!asked) return communities[0]?.id ?? null;
+    return communities.find((s) => s.channels.some((c) => c.id === asked))?.id ?? null;
+  });
+  const [chatId, setChatId] = useState<string | null>(asked);
   const [people, setPeople] = useState<Person[] | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState(() => {
+    if (query.get('call') === 'failed') return 'Could not create the call. Please try again.';
+    return query.get('call') === 'unavailable' ? 'Calls are not set up yet.' : '';
+  });
   const community = communities.find((s) => s.id === communityId);
   const title = (community?.channels ?? conversations).find((c) => c.id === chatId)?.name;
 
@@ -58,11 +90,32 @@ export default function Chat({
     setNotice('');
   }
 
-  // Refresh badges (and pick up new DMs) every 10 seconds.
-  useEffect(() => {
-    const timer = window.setInterval(() => router.reload({ only: ['communities', 'conversations', 'requests'] }), 10000);
-    return () => window.clearInterval(timer);
-  }, []);
+  const [alerts, setAlerts] = useState(() => 'Notification' in window && Notification.permission === 'default');
+
+  const signalRef = useRef<(chatId: string, signal: Signal) => void>(() => {});
+  const transfers = useFileTransfer((id, signal) => signalRef.current(id, signal));
+
+  signalRef.current = useUserSocket(({ chat_id, from, signal }) => {
+    if (signal && chat_id) {
+      transfers.receive(chat_id, signal, conversations.find((c) => c.id === chat_id)?.name ?? 'Someone');
+      return;
+    }
+    router.reload({ only: ['communities', 'conversations', 'requests'] });
+    const reading = chat_id === chatId && !document.hidden;
+    if (from && !reading && 'Notification' in window && Notification.permission === 'granted') {
+      try {
+        // No message text, so nothing private shows on a locked screen.
+        new Notification('communities_zw', { body: `New message from ${from}`, tag: chat_id });
+      } catch {
+        // Some mobile browsers need a service worker, which is a later step.
+      }
+    }
+  });
+
+  async function enableAlerts() {
+    await Notification.requestPermission();
+    setAlerts(false);
+  }
 
   const total = (items: { id: string; unread: number }[]) =>
     items.reduce((sum, c) => sum + (c.id === chatId ? 0 : c.unread), 0);
@@ -142,6 +195,13 @@ export default function Chat({
       router.reload({ onSuccess: () => openCommunity(null) });
     });
 
+  const [card, setCard] = useState<ProfileCard | null>(null);
+  const showProfile = (id: string) =>
+    run(async () => {
+      const res = await api.get(`/api/profiles/${id}/`);
+      setCard(res.data);
+    });
+
   const contact = conversations.find((c) => c.id === chatId)?.contact;
 
   const answer = (id: string, action: 'accept' | 'block') =>
@@ -185,16 +245,18 @@ export default function Chat({
           {!community &&
             requests.map((r) => (
               <div key={r.id} className="card !p-2 text-sm">
-                <p>{r.name} wants to chat</p>
+                <button className="flex cursor-pointer items-center gap-2" onClick={() => showProfile(r.peer_id)}>
+                  <Avatar name={r.name} src={r.avatar} />
+                  {r.name} wants to chat
+                </button>
                 <button className="nav-link !text-emerald-300" onClick={() => answer(r.id, 'accept')}>Accept</button>
                 <button className="nav-link !text-rose-300" onClick={() => answer(r.id, 'block')}>Block</button>
               </div>
             ))}
           {(community?.channels ?? conversations).map((c) => (
             <button key={c.id} onClick={() => setChatId(c.id)} className={`nav-link flex items-center gap-2 !py-2 text-left ${c.id === chatId ? 'bg-slate-800' : ''}`}>
-              <span className="grid size-8 shrink-0 place-items-center rounded-full bg-emerald-600 text-xs font-semibold text-white">
-                {c.name.slice(0, 1).toUpperCase()}
-              </span>
+              <Avatar name={c.name} src={'avatar' in c ? (c.avatar as string | null) : null} />
+              {'online' in c && c.online === true && <span title="Online" className="-ml-4 mt-5 size-2.5 rounded-full bg-green-500" />}
               <span className="truncate">{c.name}</span>
               {c.id !== chatId && badge(c.unread)}
             </button>
@@ -211,6 +273,9 @@ export default function Chat({
           {community && (
             <button className="nav-link !text-rose-300" onClick={leave}>Leave community</button>
           )}
+          {alerts && (
+            <button className="nav-link" onClick={enableAlerts}>Turn on notifications</button>
+          )}
           {notice && <p className="select-all break-all text-xs text-amber-300">{notice}</p>}
           {people?.length === 0 && <p className="text-xs text-slate-500">No one else yet.</p>}
           {people?.map((p) => (
@@ -223,6 +288,10 @@ export default function Chat({
                   onChange={() => setPicked(picked.includes(p.id) ? picked.filter((i) => i !== p.id) : [...picked, p.id])}
                 />
               )}
+              <button className="cursor-pointer" aria-label={`View ${p.username}'s profile`} onClick={() => showProfile(p.id)}>
+                <Avatar name={p.username} src={p.avatar} />
+                {p.online && <span title="Online" className="mx-auto block size-2 rounded-full bg-green-500" />}
+              </button>
               <button className="nav-link mr-auto" title="Send a message" onClick={() => startChat([p.id])}>
                 {p.username}
                 {p.role === 'community_admin' && <span className="ml-1 text-xs text-emerald-400">admin</span>}
@@ -246,6 +315,40 @@ export default function Chat({
             <header className="flex items-center gap-2 border-b border-slate-800 px-3 py-2">
               <button className="nav-link md:hidden" onClick={() => setChatId(null)}>Back</button>
               <h1 className="truncate font-semibold">{title}</h1>
+              {chatId && !community?.channels.find((c) => c.id === chatId)?.is_emergency && (
+                <form
+                  method="post"
+                  action={`/meet/start/${chatId}/`}
+                  className={community ? 'ml-auto' : ''}
+                  onSubmit={(e) => {
+                    if (!window.confirm('Google Meet can show your Google name to others in the call. Continue?')) e.preventDefault();
+                  }}
+                >
+                  <input type="hidden" name="csrfmiddlewaretoken" value={document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content ?? ''} />
+                  <button className="nav-link" title="Start a Google Meet call">📞 Call</button>
+                </form>
+              )}
+              {!community && contact && (
+                <label className="nav-link ml-auto" title="Send a file directly">
+                  📎
+                  <input
+                    type="file"
+                    className="sr-only"
+                    aria-label="Send a file"
+                    accept={ACCEPT}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (file && chatId) transfers.offer(chatId, file, title ?? '');
+                    }}
+                  />
+                </label>
+              )}
+              {!community && conversations.find((c) => c.id === chatId)?.peer_id && (
+                <button className="nav-link" onClick={() => showProfile(conversations.find((c) => c.id === chatId)!.peer_id!)}>
+                  View profile
+                </button>
+              )}
             </header>
             {contact && chatId && (
               <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 px-3 py-1 text-xs">
@@ -266,6 +369,7 @@ export default function Chat({
               key={chatId}
               channelId={chatId}
               me={me}
+              onProfile={showProfile}
               moderator={Boolean(community?.can_invite)}
               locked={Boolean(community?.channels.find((c) => c.id === chatId)?.is_emergency)}
             />
@@ -274,8 +378,47 @@ export default function Chat({
           <p className="m-auto text-slate-500">Pick a conversation.</p>
         )}
       </div>
+      <Transfers transfers={transfers} />
+      {card && (
+        <div className="fixed inset-0 z-20 grid place-items-center bg-black/60 p-4" onClick={() => setCard(null)}>
+          <div role="dialog" aria-label="Profile" className="card flex w-full max-w-xs flex-col items-center gap-2 !bg-slate-900 text-center" onClick={(e) => e.stopPropagation()}>
+            <Avatar name={card.username} src={card.avatar} className="size-24 !text-3xl" />
+            <h2 className="text-lg font-semibold">{card.username}</h2>
+            {card.communities.length > 0 && <p className="text-xs text-slate-400">{card.communities.join(', ')}</p>}
+            {card.email && <p className="select-all break-all text-sm">{card.email}</p>}
+            {card.phone && <p className="select-all text-sm">{card.phone}</p>}
+            {!card.is_me && !card.email && !card.phone && <p className="text-xs text-slate-500">Contact details are private.</p>}
+            {!card.is_me && (
+              <button className="btn-primary" onClick={() => { setCard(null); startChat([card.id]); }}>
+                Message
+              </button>
+            )}
+            <button className="nav-link" onClick={() => setCard(null)}>Close</button>
+          </div>
+        </div>
+      )}
     </Layout>
   );
+}
+
+// Full class names, so Tailwind can find them. Dark enough for white text in both themes.
+// Green is left out because it marks your own messages.
+const BUBBLE_COLORS = [
+  'bg-sky-800',
+  'bg-violet-800',
+  'bg-rose-800',
+  'bg-amber-800',
+  'bg-fuchsia-800',
+  'bg-indigo-800',
+  'bg-cyan-800',
+  'bg-stone-700',
+];
+
+// The same person always gets the same colour, on every device.
+function bubbleColor(authorId: string) {
+  let hash = 0;
+  for (const char of authorId) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return BUBBLE_COLORS[hash % BUBBLE_COLORS.length];
 }
 
 // Remounted per channel (see key above), so each room gets its own socket.
@@ -284,11 +427,13 @@ function Room({
   me,
   moderator,
   locked,
+  onProfile,
 }: {
   channelId: string;
   me: string;
   moderator: boolean;
   locked: boolean;
+  onProfile: (id: string) => void;
 }) {
   const [typing, setTyping] = useState('');
   const [open, setOpen] = useState('');
@@ -395,19 +540,40 @@ function Room({
           const used = Object.entries(m.reactions ?? {});
           return (
             <div key={m.id} className={`flex flex-col ${mine ? 'items-end' : 'items-start'}`}>
-              <button
+              <div className="flex max-w-[85%] items-end gap-2">
+                {!mine && (
+                  <button className="cursor-pointer" aria-label={`View ${m.sender}'s profile`} onClick={() => onProfile(m.author_id)}>
+                    <Avatar name={m.sender} src={m.avatar} />
+                  </button>
+                )}
+              <div
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => e.key === 'Enter' && setOpen(open === m.id ? '' : m.id)}
                 onClick={() => setOpen(open === m.id ? '' : m.id)}
-                className={`max-w-[80%] rounded-2xl px-3 py-2 text-left ${
-                  mine ? 'rounded-br-sm bg-emerald-700 text-white' : 'rounded-bl-sm bg-slate-800 text-slate-100'
+                className={`cursor-pointer min-w-0 rounded-2xl px-3 py-2 text-left ${
+                  mine ? 'rounded-br-sm bg-emerald-700 text-white' : `rounded-bl-sm text-white ${bubbleColor(m.author_id)}`
                 }`}
               >
-                {!mine && <span className="block text-xs font-semibold text-emerald-300">{m.sender}</span>}
-                <span className="whitespace-pre-wrap break-words">{m.body}</span>
+                {!mine && <span className="block text-xs font-semibold text-white/80">{m.sender}</span>}
+                {m.file ? (
+                  // Opening the file must not also open the message menu.
+                  <a href={`/api/messages/${m.id}/file/`} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} className="block break-all underline">
+                    {m.file.is_image ? (
+                      <img src={`/api/messages/${m.id}/file/`} alt={m.file.name} className="max-h-64 max-w-full rounded-lg" />
+                    ) : (
+                      `📄 ${m.file.name}`
+                    )}
+                  </a>
+                ) : (
+                  <span className="whitespace-pre-wrap break-words">{linkify(m.body)}</span>
+                )}
                 <span className="ml-2 whitespace-nowrap text-[0.65rem] opacity-70">
                   {m.edited && 'edited '}
                   {new Date(m.sent_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                 </span>
-              </button>
+              </div>
+              </div>
               {used.length > 0 && (
                 <p className="text-xs">
                   {used.map(([emoji, names]) => (
@@ -424,7 +590,7 @@ function Room({
                       {emoji}
                     </button>
                   ))}
-                  {!locked && mine && (
+                  {!locked && mine && !m.file && (
                     <button className="nav-link" onClick={() => edit(m)}>Edit</button>
                   )}
                   {!locked && (mine || moderator) && (
@@ -442,7 +608,7 @@ function Room({
       {!online && <p className="text-sm text-amber-300">Connecting...</p>}
       <form onSubmit={send} className="flex gap-2">
         <input
-          className="field !rounded-full !px-4"
+          className="field min-w-0 !rounded-full !px-4"
           value={draft}
           maxLength={2000}
           onChange={(e) => type(e.target.value)}

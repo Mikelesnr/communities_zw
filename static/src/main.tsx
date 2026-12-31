@@ -7,13 +7,13 @@ const el = document.getElementById('app');
 if (el) {
   createInertiaApp({
     resolve: (name) => {
-      const pages = import.meta.glob('./Pages/**/*.tsx', { eager: true }) as Record<
+      const pages = import.meta.glob('./pages/**/*.tsx', { eager: true }) as Record<
         string,
         { default: React.ComponentType<any> }
       >;
-      const page = pages[`./Pages/${name}.tsx`];
+      const page = pages[`./pages/${name}.tsx`];
       if (!page) {
-        throw new Error(`Inertia page not found: ./Pages/${name}.tsx`);
+        throw new Error(`Inertia page not found: ./pages/${name}.tsx`);
       }
       return page;
     },
