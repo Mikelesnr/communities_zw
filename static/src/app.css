@@ -57,3 +57,19 @@
     @apply text-rose-300;
   }
 }
+
+@layer components {
+  /* Comfortable to tap with a thumb. */
+  .nav-link {
+    @apply inline-flex min-h-11 items-center justify-center md:min-h-0;
+  }
+}
+
+/* iPhones zoom into any field with text smaller than 16px. */
+@media (width < 48rem) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}

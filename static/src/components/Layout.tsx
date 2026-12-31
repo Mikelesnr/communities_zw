@@ -21,10 +21,11 @@ export default function Layout({ children, full = false }: { children: React.Rea
   const csrf = document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content ?? '';
 
   return (
-    <div className={full ? 'flex h-dvh flex-col' : 'min-h-screen'}>
-      <header className="border-b border-slate-800 bg-slate-900/80">
-        <nav className="mx-auto flex max-w-5xl flex-wrap items-center gap-2 px-4 py-3">
-          <span className="mr-auto font-semibold text-emerald-400">communities_zw</span>
+    <div className={`flex flex-col ${full ? 'h-dvh' : 'min-h-dvh'}`}>
+      {/* A bottom tab bar on phones, a top bar from md up. */}
+      <header className="sticky bottom-0 z-10 order-last border-t border-slate-800 bg-slate-900 pb-[env(safe-area-inset-bottom)] md:static md:order-first md:border-t-0 md:border-b">
+        <nav className="mx-auto flex max-w-5xl items-center justify-around gap-1 px-2 py-1 md:justify-start md:gap-2 md:px-4 md:py-3">
+          <span className="mr-auto hidden font-semibold text-emerald-400 md:block">communities_zw</span>
           {links.map((link) => (
             <Link
               key={link.href}
@@ -44,7 +45,7 @@ export default function Layout({ children, full = false }: { children: React.Rea
           </form>
         </nav>
       </header>
-      <main className={full ? 'flex min-h-0 flex-1' : 'mx-auto max-w-5xl px-4 py-6'}>{children}</main>
+      <main className={full ? 'flex min-h-0 flex-1' : 'mx-auto w-full max-w-5xl flex-1 px-4 py-6'}>{children}</main>
     </div>
   );
 }
