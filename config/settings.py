@@ -35,24 +35,23 @@ def _bool_env(name: str, default: bool) -> bool:
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
 
-# SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = os.environ.get(
-    "DJANGO_SECRET_KEY",
-    "django-insecure-4!o#@ks2(s^z_l7jenc(1^n^m_jl8k3quesh!!vm$d@kw81%1!",
-)
+# Off unless switched on, so a server with a missing variable is still safe.
+DEBUG = _bool_env("DEBUG", _bool_env("DJANGO_DEBUG", False))
 
-# SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = _bool_env("DEBUG", True)
+SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "")
+if not SECRET_KEY:
+    if not DEBUG:
+        raise RuntimeError("DJANGO_SECRET_KEY must be set when DEBUG is off.")
+    SECRET_KEY = "django-insecure-local-development-only"
 
-ALLOWED_HOSTS = _csv_env(
-    "DJANGO_ALLOWED_HOSTS",
-    "localhost,127.0.0.1,.onrender.com",
-)
-
+ALLOWED_HOSTS = _csv_env("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1")
 CSRF_TRUSTED_ORIGINS = _csv_env(
-    "CSRF_TRUSTED_ORIGINS",
-    "http://localhost:8000,http://127.0.0.1:8000,https://communities-zw.onrender.com",
+    "CSRF_TRUSTED_ORIGINS", "http://localhost:8000,http://127.0.0.1:8000"
 )
+# Render sets this to the service's own address.
+if render_host := os.environ.get("RENDER_EXTERNAL_HOSTNAME"):
+    ALLOWED_HOSTS.append(render_host)
+    CSRF_TRUSTED_ORIGINS.append(f"https://{render_host}")
 
 # Application definition
 
@@ -196,7 +195,8 @@ STORAGES = {
 
 DJANGO_VITE = {
     "default": {
-        "dev_mode": _bool_env("DJANGO_VITE_DEV_MODE", DEBUG),
+        # Never in production, whatever the environment says.
+        "dev_mode": DEBUG and _bool_env("DJANGO_VITE_DEV_MODE", True),
         "dev_server_host": "127.0.0.1",
         "dev_server_port": 5173,
         "static_url_prefix": "dist",
@@ -213,6 +213,18 @@ if not DEBUG:
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
+    SECURE_SSL_REDIRECT = True
+    SECURE_REDIRECT_EXEMPT = [r"^healthz/$"]
+    # Start short. Raise to a year once HTTPS is settled on your own domain.
+    SECURE_HSTS_SECONDS = 3600
+
+# Without this, errors are invisible in the server log once DEBUG is off.
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "handlers": {"console": {"class": "logging.StreamHandler"}},
+    "root": {"handlers": ["console"], "level": "INFO"},
+}
 
 
 # Email
