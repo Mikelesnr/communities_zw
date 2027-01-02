@@ -442,32 +442,93 @@ function Room({
   const lastTyped = useRef(0);
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState('');
-  const [online, setOnline] = useState(false);
+  const [mode, setMode] = useState<'connecting' | 'ws' | 'http'>('connecting');
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState('');
   const socket = useRef<WebSocket | null>(null);
+  const refreshRef = useRef<() => Promise<void>>(async () => {});
+  const bumpRef = useRef<() => void>(() => {});
   const list = useRef<HTMLDivElement>(null);
+
+  // History and live messages can overlap, so merge them by id.
+  function merge(incoming: Message[]) {
+    setMessages((current) => {
+      const byId = new Map([...current, ...incoming].map((m) => [m.id, m]));
+      return [...byId.values()].sort((a, b) => a.sent_at.localeCompare(b.sent_at));
+    });
+  }
 
   useEffect(() => {
     let stopped = false;
-    let retry: number;
+    let retry: number | undefined;
+    let pollTimer: number | undefined;
+    let inFlight = false;
+    let loadSeq = 0;
+    let backoff = 5000;
 
-    // History and live messages can overlap, so merge them by id.
-    function merge(incoming: Message[]) {
-      setMessages((current) => {
-        const byId = new Map([...current, ...incoming].map((m) => [m.id, m]));
-        return [...byId.values()].sort((a, b) => a.sent_at.localeCompare(b.sent_at));
-      });
+    bumpRef.current = () => {
+      loadSeq += 1;
+    };
+
+    async function loadMessages() {
+      if (stopped || inFlight) return;
+      inFlight = true;
+      const seq = ++loadSeq;
+      try {
+        const res = await api.get(`/api/channels/${channelId}/messages/`);
+        if (!stopped && seq === loadSeq) setMessages(res.data.messages);
+      } catch {
+        // Keep current messages; the next poll or reconnect will retry.
+      } finally {
+        inFlight = false;
+      }
     }
+    refreshRef.current = loadMessages;
+
+    function startPolling() {
+      if (pollTimer !== undefined) return;
+      pollTimer = window.setInterval(() => {
+        if (!document.hidden) loadMessages();
+      }, 3000);
+    }
+
+    function stopPolling() {
+      if (pollTimer !== undefined) {
+        window.clearInterval(pollTimer);
+        pollTimer = undefined;
+      }
+    }
+
+    function onVisibility() {
+      if (!document.hidden && pollTimer !== undefined) loadMessages();
+    }
+    document.addEventListener('visibilitychange', onVisibility);
+
+    // Load history immediately so the chat works even if WebSockets never open.
+    loadMessages();
 
     // Laravel Echo handles this part for you with Reverb.
     function connect() {
+      if (stopped) return;
       const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
-      const ws = new WebSocket(`${scheme}://${window.location.host}/ws/channels/${channelId}/`);
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(`${scheme}://${window.location.host}/ws/channels/${channelId}/`);
+      } catch {
+        setMode('http');
+        startPolling();
+        retry = window.setTimeout(connect, backoff);
+        backoff = Math.min(backoff * 2, 30000);
+        return;
+      }
       socket.current = ws;
-      ws.onopen = async () => {
-        setOnline(true);
+      ws.onopen = () => {
+        backoff = 5000;
+        stopPolling();
+        setMode('ws');
+        setSendError('');
         // Loaded on every (re)connect, to pick up anything missed.
-        const res = await api.get(`/api/channels/${channelId}/messages/`);
-        if (!stopped) merge(res.data.messages);
+        loadMessages();
       };
       ws.onmessage = (e) => {
         const data = JSON.parse(e.data);
@@ -483,15 +544,21 @@ function Room({
         }
       };
       ws.onclose = () => {
-        setOnline(false);
-        if (!stopped) retry = window.setTimeout(connect, 3000);
+        if (stopped) return;
+        setMode('http');
+        startPolling();
+        retry = window.setTimeout(connect, backoff);
+        backoff = Math.min(backoff * 2, 30000);
       };
     }
 
     connect();
     return () => {
       stopped = true;
+      stopPolling();
+      document.removeEventListener('visibilitychange', onVisibility);
       window.clearTimeout(retry);
+      window.clearTimeout(typingTimer.current);
       socket.current?.close();
     };
   }, [channelId]);
@@ -500,8 +567,22 @@ function Room({
     list.current?.scrollTo({ top: list.current.scrollHeight });
   }, [messages.length]);
 
-  function emit(data: object) {
-    if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify(data));
+  function emit(data: { action: string; id?: string; body?: string }) {
+    if (socket.current?.readyState === WebSocket.OPEN) {
+      socket.current.send(JSON.stringify(data));
+      return;
+    }
+    if (data.action === 'typing' || !data.id) return;
+    setSendError('');
+    api
+      .post(`/api/channels/${channelId}/messages/${data.id}/`, {
+        action: data.action,
+        body: data.body ?? '',
+      })
+      .then(() => refreshRef.current())
+      .catch((err: any) => {
+        setSendError(err?.response?.data?.error ?? 'That did not work.');
+      });
   }
 
   function type(value: string) {
@@ -524,12 +605,29 @@ function Room({
     api.post(`/api/channels/${channelId}/read/`).catch(() => {});
   }, [channelId, lastId]);
 
-  function send(e: React.SyntheticEvent) {
+  async function send(e: React.SyntheticEvent) {
     e.preventDefault();
     const body = draft.trim();
-    if (!body || socket.current?.readyState !== WebSocket.OPEN) return;
-    socket.current.send(JSON.stringify({ body }));
-    setDraft('');
+    if (!body || sending) return;
+    setSendError('');
+    if (socket.current?.readyState === WebSocket.OPEN) {
+      socket.current.send(JSON.stringify({ body }));
+      setDraft('');
+      return;
+    }
+    setSending(true);
+    try {
+      const res = await api.post(`/api/channels/${channelId}/messages/`, { body });
+      if (res.data?.message) {
+        bumpRef.current();
+        merge([res.data.message]);
+      }
+      setDraft('');
+    } catch (err: any) {
+      setSendError(err?.response?.data?.error ?? 'Could not send message. Please try again.');
+    } finally {
+      setSending(false);
+    }
   }
 
   return (
@@ -606,7 +704,11 @@ function Room({
         })}
       </div>
       {typing && <p className="text-xs text-slate-400">{typing} is typing...</p>}
-      {!online && <p className="text-sm text-amber-300">Connecting...</p>}
+      {sendError && <p className="text-xs text-rose-300">{sendError}</p>}
+      {mode === 'connecting' && <p className="text-xs text-amber-300">Connecting...</p>}
+      {mode === 'http' && (
+        <p className="text-xs text-slate-400">Live connection unavailable — using auto-refresh.</p>
+      )}
       <form onSubmit={send} className="flex gap-2">
         <input
           className="field min-w-0 !rounded-full !px-4"
@@ -616,7 +718,7 @@ function Room({
           placeholder="Write a message"
           aria-label="Message"
         />
-        <button className="btn-primary !rounded-full !px-5" disabled={!online || !draft.trim()}>
+        <button className="btn-primary !rounded-full !px-5" disabled={sending || !draft.trim()}>
           Send
         </button>
       </form>

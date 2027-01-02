@@ -10,6 +10,7 @@ from core.models import Block, Channel, Message, Profile, ZoneMembership
 
 
 REACTIONS = ("👍", "❤️", "😂", "🙏")
+MAX_MESSAGE_LENGTH = 2000
 
 
 def blocked_ids(profile: Profile) -> set:

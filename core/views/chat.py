@@ -1,14 +1,23 @@
+import json
+
 from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from django.views.decorators.http import require_GET, require_POST
+from django.views.decorators.http import require_http_methods, require_POST
 from inertia import render
 
 from core.models import ContactShare, Profile, ReadState, ZoneMembership
 from core.services.avatars import avatar_url
-from core.services.live import is_online
-from core.services.chat import blocked_ids, channels_for, serialize
+from core.services.live import is_online, mark_online
+from core.services.chat import (
+    MAX_MESSAGE_LENGTH,
+    blocked_ids,
+    change_message,
+    channels_for,
+    post_message,
+    serialize,
+)
 from core.services.verification import is_verified
 
 
@@ -103,14 +112,56 @@ def chat_view(request):
     )
 
 
+def _json_body(request):
+    try:
+        data = json.loads(request.body or "{}")
+    except json.JSONDecodeError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
 @login_required
-@require_GET
+@require_http_methods(["GET", "POST"])
 def channel_messages(request, channel_id):
-    """History only. New messages arrive over the WebSocket."""
+    """History and HTTP fallback for sending when WebSockets are unavailable."""
     profile, _ = Profile.objects.get_or_create(user=request.user)
     channel = get_object_or_404(channels_for(profile), id=channel_id)
+    mark_online(profile.id)
+
+    if request.method == "POST":
+        data = _json_body(request)
+        if data is None:
+            return JsonResponse({"error": "Invalid request."}, status=400)
+        body = str(data.get("body", "")).strip()
+        if not body:
+            return JsonResponse({"error": "Message cannot be empty."}, status=400)
+        if len(body) > MAX_MESSAGE_LENGTH:
+            return JsonResponse({"error": "Message is too long."}, status=400)
+        message = post_message(channel, profile, body)
+        return JsonResponse({"message": serialize(message)}, status=201)
+
     latest = channel.messages.select_related("author__user").order_by("-created_at")[:50]
     return JsonResponse({"messages": [serialize(m) for m in reversed(latest)]})
+
+
+@login_required
+@require_POST
+def channel_message_action(request, channel_id, message_id):
+    """HTTP fallback for edit, delete, and react when WebSockets are unavailable."""
+    profile, _ = Profile.objects.get_or_create(user=request.user)
+    channel = get_object_or_404(channels_for(profile), id=channel_id)
+    mark_online(profile.id)
+    data = _json_body(request)
+    if data is None:
+        return JsonResponse({"error": "Invalid request."}, status=400)
+    action = data.get("action")
+    if action not in ("edit", "delete", "react"):
+        return JsonResponse({"error": "Unknown action."}, status=400)
+    body = str(data.get("body", "")).strip()
+    if len(body) > MAX_MESSAGE_LENGTH:
+        return JsonResponse({"error": "Message is too long."}, status=400)
+    change_message(channel, profile, action, message_id, body)
+    return JsonResponse({"ok": True})
 
 
 @login_required

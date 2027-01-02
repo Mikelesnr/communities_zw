@@ -433,3 +433,60 @@ class CallTests(TestCase):
         response = self.client.get("/meet/callback/", {"state": "x", "code": "c"})
 
         self.assertEqual(response.status_code, 404)
+
+
+class ChatHttpFallbackTests(TestCase):
+    def setUp(self):
+        zone = Zone.objects.create(name="Glen View", slug="glen-view")
+        self.me = Profile.objects.create(user=User.objects.create_user("tendai"))
+        self.other = Profile.objects.create(user=User.objects.create_user("tatenda"))
+        ZoneMembership.objects.create(profile=self.me, zone=zone, status="approved")
+        ZoneMembership.objects.create(profile=self.other, zone=zone, status="approved")
+        self.channel = Channel.objects.create(zone=zone, name="general", slug="general")
+        self.client.force_login(self.me.user)
+
+    def test_http_send_edit_react_and_delete(self):
+        url = f"/api/channels/{self.channel.id}/messages/"
+        res = self.client.post(url, {"body": " hello "}, content_type="application/json")
+        self.assertEqual(res.status_code, 201)
+        msg_id = res.json()["message"]["id"]
+        self.assertEqual(res.json()["message"]["body"], "hello")
+
+        action_url = f"/api/channels/{self.channel.id}/messages/{msg_id}/"
+        self.assertEqual(
+            self.client.post(
+                action_url, {"action": "edit", "body": "updated"}, content_type="application/json"
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.post(
+                action_url, {"action": "react", "body": "👍"}, content_type="application/json"
+            ).status_code,
+            200,
+        )
+        listed = self.client.get(url).json()["messages"]
+        self.assertEqual(listed[0]["body"], "updated")
+        self.assertTrue(listed[0]["edited"])
+        self.assertEqual(listed[0]["reactions"], {"👍": ["tendai"]})
+
+        self.assertEqual(
+            self.client.post(
+                action_url, {"action": "delete"}, content_type="application/json"
+            ).status_code,
+            200,
+        )
+        self.assertEqual(self.client.get(url).json()["messages"], [])
+
+    def test_http_send_rejects_empty_and_non_members(self):
+        url = f"/api/channels/{self.channel.id}/messages/"
+        self.assertEqual(
+            self.client.post(url, {"body": "   "}, content_type="application/json").status_code,
+            400,
+        )
+        outsider = Profile.objects.create(user=User.objects.create_user("outsider"))
+        self.client.force_login(outsider.user)
+        self.assertEqual(
+            self.client.post(url, {"body": "hi"}, content_type="application/json").status_code,
+            404,
+        )

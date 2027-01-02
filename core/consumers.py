@@ -6,6 +6,7 @@ from django.core.exceptions import ValidationError
 
 from core.services.live import mark_online, user_group
 from core.services.chat import (
+    MAX_MESSAGE_LENGTH,
     broadcast,
     change_message,
     channels_for,
@@ -13,7 +14,6 @@ from core.services.chat import (
     post_message,
 )
 
-MAX_MESSAGE_LENGTH = 2000
 MAX_SIGNAL_LENGTH = 20_000
 
 

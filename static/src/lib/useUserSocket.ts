@@ -21,38 +21,58 @@ export function useUserSocket(onNotice: (notice: Notice) => void) {
   const current = useRef<WebSocket | null>(null);
 
   useEffect(() => {
-    let socket: WebSocket;
+    let socket: WebSocket | null = null;
     let retry: number;
     let stopped = false;
     let connectedBefore = false;
+    let backoff = 3000;
+    let ticks = 0;
 
     function connect() {
+      if (stopped) return;
       const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
-      socket = new WebSocket(`${scheme}://${window.location.host}/ws/user/`);
+      try {
+        socket = new WebSocket(`${scheme}://${window.location.host}/ws/user/`);
+      } catch {
+        retry = window.setTimeout(connect, backoff);
+        backoff = Math.min(backoff * 2, 30000);
+        return;
+      }
       current.current = socket;
       socket.onopen = () => {
+        backoff = 3000;
         // Catch up on anything missed while disconnected.
         if (connectedBefore) handler.current({});
         connectedBefore = true;
       };
       socket.onmessage = (e) => handler.current(JSON.parse(e.data));
       socket.onclose = () => {
-        if (!stopped) retry = window.setTimeout(connect, 3000);
+        if (!stopped) {
+          retry = window.setTimeout(connect, backoff);
+          backoff = Math.min(backoff * 2, 30000);
+        }
       };
     }
 
     connect();
-    // The ping keeps us shown as online, and refreshes other people's status.
+    // Keep us shown as online and refresh badges. Poll faster when the socket is down.
     const ping = window.setInterval(() => {
-      if (socket.readyState === WebSocket.OPEN) socket.send('{}');
-      handler.current({});
-    }, 30000);
+      ticks += 1;
+      if (socket?.readyState === WebSocket.OPEN) {
+        if (ticks % 3 === 0) {
+          socket.send('{}');
+          handler.current({});
+        }
+      } else if (!document.hidden) {
+        handler.current({});
+      }
+    }, 10000);
 
     return () => {
       stopped = true;
       window.clearInterval(ping);
       window.clearTimeout(retry);
-      socket.close();
+      socket?.close();
     };
   }, []);
 
